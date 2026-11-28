@@ -34,6 +34,9 @@ type config struct {
 		SamplingInterval   string `yaml:"sampling_interval"`
 		PublishingInterval string `yaml:"publishing_interval"`
 		NodePrefix         string `yaml:"node_prefix"`
+		// If no heartbeat (the server's clock) arrives for this long, the
+		// session is treated as dead and rebuilt. Default 15s.
+		Watchdog string `yaml:"watchdog"`
 	} `yaml:"opcua"`
 	NATS struct {
 		URL           string `yaml:"url"`
@@ -66,6 +69,7 @@ func main() {
 	}
 	sampling := mustDuration(cfg.OPCUA.SamplingInterval, 100*time.Millisecond)
 	publishing := mustDuration(cfg.OPCUA.PublishingInterval, 500*time.Millisecond)
+	watchdog := mustDuration(cfg.OPCUA.Watchdog, 15*time.Second)
 
 	nc := connectNATS(cfg.NATS.URL)
 	defer nc.Close()
@@ -76,7 +80,7 @@ func main() {
 
 	log.Printf("%d tags from %s -> %s.<tag>", len(cfg.Tags), cfg.OPCUA.Endpoint, cfg.NATS.SubjectPrefix)
 	for {
-		if err := run(cfg, sampling, publishing, js); err != nil {
+		if err := run(cfg, sampling, publishing, watchdog, js); err != nil {
 			log.Printf("opcua session ended: %v - reconnecting in 5s", err)
 			time.Sleep(5 * time.Second)
 		}
@@ -119,7 +123,11 @@ func connectNATS(url string) *nats.Conn {
 	}
 }
 
-func run(cfg *config, sampling, publishing time.Duration, js jetstream.JetStream) error {
+// heartbeatHandle is the client handle of the server clock subscription,
+// used only to check that the session is alive.
+const heartbeatHandle = 0
+
+func run(cfg *config, sampling, publishing, watchdog time.Duration, js jetstream.JetStream) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -142,6 +150,10 @@ func run(cfg *config, sampling, publishing time.Duration, js jetstream.JetStream
 		opcua.SecurityMode(mode),
 		opcua.SecurityFromEndpoint(ep, ua.UserTokenTypeAnonymous),
 		opcua.AuthAnonymous(),
+		// Don't let the library reconnect silently in the background: after a
+		// PLC restart it can come back without a working subscription. Fail
+		// loudly instead and rebuild session + subscription from scratch.
+		opcua.AutoReconnect(false),
 	}
 	if cfg.OPCUA.CertFile != "" && cfg.OPCUA.KeyFile != "" {
 		opts = append(opts, opcua.CertificateFile(cfg.OPCUA.CertFile), opcua.PrivateKeyFile(cfg.OPCUA.KeyFile))
@@ -177,12 +189,27 @@ func run(cfg *config, sampling, publishing time.Duration, js jetstream.JetStream
 		reqs = append(reqs, req)
 		handles[h] = t
 	}
+	// Heartbeat: the server's own clock (Server_ServerStatus_CurrentTime)
+	// changes every second, so a healthy subscription always delivers it,
+	// even when no plant value is changing.
+	hb := opcua.NewMonitoredItemCreateRequestWithDefaults(
+		ua.NewNumericNodeID(0, 2258), ua.AttributeIDValue, heartbeatHandle)
+	hb.RequestedParameters.SamplingInterval = 1000
+	reqs = append(reqs, hb)
+
 	res, err := sub.Monitor(ctx, ua.TimestampsToReturnBoth, reqs...)
 	if err != nil {
 		return fmt.Errorf("monitor: %w", err)
 	}
 	ok := 0
 	for i, r := range res.Results {
+		if i >= len(cfg.Tags) {
+			if r.StatusCode != ua.StatusOK {
+				log.Printf("warning: heartbeat not available (%v); watchdog disabled", r.StatusCode)
+				watchdog = 0
+			}
+			continue
+		}
 		if r.StatusCode != ua.StatusOK {
 			log.Printf("warning: tag %s (%s) not monitored: %v", cfg.Tags[i].Name, cfg.Tags[i].Node, r.StatusCode)
 			continue
@@ -191,10 +218,18 @@ func run(cfg *config, sampling, publishing time.Duration, js jetstream.JetStream
 	}
 	log.Printf("monitoring %d/%d tags (sampling %s, publishing %s)", ok, len(cfg.Tags), sampling, publishing)
 
+	lastBeat := time.Now()
+	check := time.NewTicker(time.Second)
+	defer check.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-check.C:
+			if watchdog > 0 && time.Since(lastBeat) > watchdog {
+				return fmt.Errorf("no heartbeat from the OPC UA server for %s, rebuilding the session", watchdog)
+			}
 		case n, open := <-notifyCh:
 			if !open {
 				return fmt.Errorf("notification channel closed")
@@ -207,6 +242,10 @@ func run(cfg *config, sampling, publishing time.Duration, js jetstream.JetStream
 				continue
 			}
 			for _, mi := range dcn.MonitoredItems {
+				if mi.ClientHandle == heartbeatHandle {
+					lastBeat = time.Now()
+					continue
+				}
 				t, known := handles[mi.ClientHandle]
 				if !known || mi.Value == nil || mi.Value.Value == nil {
 					continue

@@ -10,6 +10,7 @@ opcua:
   # cert_file / key_file: client certificate, only for secure modes
   sampling_interval: 100ms     # CODESYS MinimumSamplingInterval is 100 ms
   publishing_interval: 500ms
+  watchdog: 15s                # rebuild the session if the server goes quiet this long
   node_prefix: "ns=4;s=|var|CODESYS Control Win V3 x64.Application.FIO."
 
 nats:
