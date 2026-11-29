@@ -26,6 +26,28 @@
           "text": "plant",
           "value": "plant"
         }
+      },
+      {
+        "name": "tag",
+        "label": "Tag",
+        "type": "query",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "influxdb-ds"
+        },
+        "refresh": 2,
+        "query": "import \"influxdata/influxdb/schema\"\n\nschema.tagValues(bucket: \"${bucket}\", tag: \"tag\", predicate: (r) => r._measurement == \"uns\" and exists r.unit, start: -24h)",
+        "includeAll": true,
+        "multi": true,
+        "sort": 1,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
       }
     ]
   },
@@ -124,7 +146,6 @@
           "show": false
         }
       },
-      "description": "Hierarchy from the NATS subject; unit and range from the uns-meta catalog, set once in the PLC. % of range is computed from that metadata. New equipment adds rows by itself.",
       "transformations": [
         {
           "id": "organize",
@@ -145,12 +166,13 @@
             }
           }
         }
-      ]
+      ],
+      "description": "Hierarchy from the NATS subject; unit and range from the uns-meta catalog, set once in the PLC. % of range is computed from that metadata. New equipment adds rows by itself."
     },
     {
       "id": 2,
       "type": "timeseries",
-      "title": "Level by tank (cm)",
+      "title": "${tag}",
       "datasource": {
         "type": "influxdb",
         "uid": "influxdb-ds"
@@ -168,14 +190,19 @@
             "type": "influxdb",
             "uid": "influxdb-ds"
           },
-          "query": "sel = (r) => r._measurement == \"uns\" and r._field == \"value\" and r.equipment_type == \"TankType\" and r.tag == \"level\"\nbefore = from(bucket: \"${bucket}\")\n  |> range(start: -30d, stop: v.timeRangeStart)\n  |> filter(fn: sel)\n  |> group(columns: [\"equipment\"])\n  |> last()\n  |> map(fn: (r) => ({r with _time: v.timeRangeStart}))\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nduring = from(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: sel)\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nall = union(tables: [before, during]) |> group(columns: [\"equipment\"]) |> sort(columns: [\"_time\"])\nheld = all |> last() |> map(fn: (r) => ({r with _time: v.timeRangeStop}))\nunion(tables: [all, held])\n  |> group(columns: [\"equipment\"])\n  |> sort(columns: [\"_time\"])"
+          "query": "sel = (r) => r._measurement == \"uns\" and r._field == \"value\" and r.tag == \"${tag}\" and exists r.unit\nbefore = from(bucket: \"${bucket}\")\n  |> range(start: -30d, stop: v.timeRangeStart)\n  |> filter(fn: sel)\n  |> group(columns: [\"equipment\"])\n  |> last()\n  |> map(fn: (r) => ({r with _time: v.timeRangeStart}))\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nduring = from(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: sel)\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nall = union(tables: [before, during]) |> group(columns: [\"equipment\"]) |> sort(columns: [\"_time\"])\nheld = all |> last() |> map(fn: (r) => ({r with _time: v.timeRangeStop}))\nunion(tables: [all, held])\n  |> group(columns: [\"equipment\"])\n  |> sort(columns: [\"_time\"])"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-ds"
+          },
+          "query": "from(bucket: \"${bucket}\")\n  |> range(start: -24h)\n  |> filter(fn: (r) => r._measurement == \"uns\" and r._field == \"value\" and r.tag == \"${tag}\" and exists r.unit)\n  |> group(columns: [\"equipment\"])\n  |> last()\n  |> group()\n  |> map(fn: (r) => ({\n      unit: r.unit,\n      min: if exists r.eu_low then (if r.eu_low != \"\" then float(v: r.eu_low) else 0.0) else 0.0,\n      max: if exists r.eu_high then (if r.eu_high != \"\" then float(v: r.eu_high) else 0.0) else 0.0\n    }))\n  |> reduce(identity: {unit: \"\", min: 0.0, max: 0.0}, fn: (r, accumulator) => ({\n      unit: r.unit,\n      min: if r.min < accumulator.min then r.min else accumulator.min,\n      max: if r.max > accumulator.max then r.max else accumulator.max\n    }))"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: cm",
-          "min": 0,
-          "max": 300,
           "displayName": "${__field.labels.equipment}",
           "custom": {
             "lineWidth": 2,
@@ -195,164 +222,38 @@
           "mode": "multi",
           "sort": "none"
         }
-      }
+      },
+      "description": "One chart per tag that has a unit. Unit and axis range come from the uns-meta catalog, via the hub writer.",
+      "transformations": [
+        {
+          "id": "configFromData",
+          "options": {
+            "configRefId": "B",
+            "mappings": [
+              {
+                "fieldName": "unit",
+                "handlerKey": "unit"
+              },
+              {
+                "fieldName": "min",
+                "handlerKey": "min"
+              },
+              {
+                "fieldName": "max",
+                "handlerKey": "max"
+              }
+            ]
+          }
+        }
+      ],
+      "repeat": "tag",
+      "repeatDirection": "h",
+      "maxPerRow": 2
     },
     {
       "id": 3,
-      "type": "timeseries",
-      "title": "Setpoint by tank (cm)",
-      "datasource": {
-        "type": "influxdb",
-        "uid": "influxdb-ds"
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 10
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "influxdb",
-            "uid": "influxdb-ds"
-          },
-          "query": "sel = (r) => r._measurement == \"uns\" and r._field == \"value\" and r.equipment_type == \"TankType\" and r.tag == \"setpoint\"\nbefore = from(bucket: \"${bucket}\")\n  |> range(start: -30d, stop: v.timeRangeStart)\n  |> filter(fn: sel)\n  |> group(columns: [\"equipment\"])\n  |> last()\n  |> map(fn: (r) => ({r with _time: v.timeRangeStart}))\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nduring = from(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: sel)\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nall = union(tables: [before, during]) |> group(columns: [\"equipment\"]) |> sort(columns: [\"_time\"])\nheld = all |> last() |> map(fn: (r) => ({r with _time: v.timeRangeStop}))\nunion(tables: [all, held])\n  |> group(columns: [\"equipment\"])\n  |> sort(columns: [\"_time\"])"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "suffix: cm",
-          "min": 0,
-          "max": 300,
-          "displayName": "${__field.labels.equipment}",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 5,
-            "spanNulls": true
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      }
-    },
-    {
-      "id": 4,
-      "type": "timeseries",
-      "title": "Fill valve by tank (%)",
-      "datasource": {
-        "type": "influxdb",
-        "uid": "influxdb-ds"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 19
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "influxdb",
-            "uid": "influxdb-ds"
-          },
-          "query": "sel = (r) => r._measurement == \"uns\" and r._field == \"value\" and r.equipment_type == \"TankType\" and r.tag == \"fill_valve\"\nbefore = from(bucket: \"${bucket}\")\n  |> range(start: -30d, stop: v.timeRangeStart)\n  |> filter(fn: sel)\n  |> group(columns: [\"equipment\"])\n  |> last()\n  |> map(fn: (r) => ({r with _time: v.timeRangeStart}))\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nduring = from(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: sel)\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nall = union(tables: [before, during]) |> group(columns: [\"equipment\"]) |> sort(columns: [\"_time\"])\nheld = all |> last() |> map(fn: (r) => ({r with _time: v.timeRangeStop}))\nunion(tables: [all, held])\n  |> group(columns: [\"equipment\"])\n  |> sort(columns: [\"_time\"])"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "displayName": "${__field.labels.equipment}",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 5,
-            "spanNulls": true,
-            "lineInterpolation": "stepAfter"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      }
-    },
-    {
-      "id": 5,
-      "type": "timeseries",
-      "title": "Discharge valve by tank (%)",
-      "datasource": {
-        "type": "influxdb",
-        "uid": "influxdb-ds"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 19
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "influxdb",
-            "uid": "influxdb-ds"
-          },
-          "query": "sel = (r) => r._measurement == \"uns\" and r._field == \"value\" and r.equipment_type == \"TankType\" and r.tag == \"discharge_valve\"\nbefore = from(bucket: \"${bucket}\")\n  |> range(start: -30d, stop: v.timeRangeStart)\n  |> filter(fn: sel)\n  |> group(columns: [\"equipment\"])\n  |> last()\n  |> map(fn: (r) => ({r with _time: v.timeRangeStart}))\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nduring = from(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: sel)\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nall = union(tables: [before, during]) |> group(columns: [\"equipment\"]) |> sort(columns: [\"_time\"])\nheld = all |> last() |> map(fn: (r) => ({r with _time: v.timeRangeStop}))\nunion(tables: [all, held])\n  |> group(columns: [\"equipment\"])\n  |> sort(columns: [\"_time\"])"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "displayName": "${__field.labels.equipment}",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 5,
-            "spanNulls": true,
-            "lineInterpolation": "stepAfter"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      }
-    },
-    {
-      "id": 6,
       "type": "state-timeline",
-      "title": "Running state by tank",
+      "title": "Discrete tags (no unit)",
       "datasource": {
         "type": "influxdb",
         "uid": "influxdb-ds"
@@ -361,7 +262,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 40
       },
       "targets": [
         {
@@ -370,37 +271,20 @@
             "type": "influxdb",
             "uid": "influxdb-ds"
           },
-          "query": "sel = (r) => r._measurement == \"uns\" and r._field == \"value\" and r.equipment_type == \"TankType\" and r.tag == \"running\"\nbefore = from(bucket: \"${bucket}\")\n  |> range(start: -30d, stop: v.timeRangeStart)\n  |> filter(fn: sel)\n  |> group(columns: [\"equipment\"])\n  |> last()\n  |> map(fn: (r) => ({r with _time: v.timeRangeStart}))\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nduring = from(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: sel)\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\"])\nall = union(tables: [before, during]) |> group(columns: [\"equipment\"]) |> sort(columns: [\"_time\"])\nheld = all |> last() |> map(fn: (r) => ({r with _time: v.timeRangeStop}))\nunion(tables: [all, held])\n  |> group(columns: [\"equipment\"])\n  |> sort(columns: [\"_time\"])"
+          "query": "sel = (r) => r._measurement == \"uns\" and r._field == \"value\" and not exists r.unit\nbefore = from(bucket: \"${bucket}\")\n  |> range(start: -30d, stop: v.timeRangeStart)\n  |> filter(fn: sel)\n  |> group(columns: [\"equipment\", \"tag\"])\n  |> last()\n  |> map(fn: (r) => ({r with _time: v.timeRangeStart}))\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\", \"tag\"])\nduring = from(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: sel)\n  |> keep(columns: [\"_time\", \"_value\", \"equipment\", \"tag\"])\nall = union(tables: [before, during]) |> group(columns: [\"equipment\", \"tag\"]) |> sort(columns: [\"_time\"])\nheld = all |> last() |> map(fn: (r) => ({r with _time: v.timeRangeStop}))\nunion(tables: [all, held])\n  |> group(columns: [\"equipment\", \"tag\"])\n  |> sort(columns: [\"_time\"])"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "displayName": "${__field.labels.equipment}",
+          "displayName": "${__field.labels.equipment} ${__field.labels.tag}",
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "Stopped",
-                  "color": "red",
-                  "index": 0
-                },
-                "1": {
-                  "text": "Running",
-                  "color": "green",
-                  "index": 1
-                }
-              }
-            }
-          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "#3a3a3a",
                 "value": null
               },
               {
