@@ -1,0 +1,42 @@
+# OPC UA -> NATS Unified Namespace.
+#
+# There is no tag list here. The connector finds every object of the
+# types below in the OPC UA server, and builds its subjects from the
+# location in this file plus the names in the PLC's information model:
+#
+#   <enterprise>.<site>.<area>.<line>.<equipment>.<tag>
+#   mycompany.myplant.myarea.line1.tank01.level
+#
+# ${VAR} values come from the environment (see ../.env).
+
+opcua:
+  endpoint: ${OPCUA_ENDPOINT}
+  # Must match what the CODESYS OPC UA server allows.
+  security_policy: None        # None | Basic256Sha256
+  security_mode: None          # None | Sign | SignAndEncrypt
+  # cert_file / key_file: client certificate, only for secure modes
+  sampling_interval: 100ms     # CODESYS MinimumSamplingInterval is 100 ms
+  publishing_interval: 500ms
+  watchdog: 15s                # rebuild the session if the server goes quiet this long
+  rescan_interval: 15s         # browse again for new or removed equipment
+  browse_root: "i=85"          # the Objects folder
+  browse_depth: 6
+
+# ISA-95 location of this edge: the start of every subject.
+# If you change the enterprise, also change "mycompany.>" in
+# ../nats/streams/edge.json and kv-uns-state.json.
+location:
+  enterprise: mycompany
+  site: myplant
+  area: myarea
+  line: line1
+
+# What to look for: object types from the PLC's information model.
+equipment_types:
+  - namespace: "urn:nats-industrial-demos:levelcontrol"
+    type: TankType
+
+nats:
+  url: ${NATS_URL}
+  catalog_bucket: uns-meta     # units, ranges and state names per tag
+  log_values: true             # log every published value
