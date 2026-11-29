@@ -8,7 +8,7 @@
 //	mycompany.myplant.myarea.line1.tank01.level
 //	enterprise.site.area.line.equipment.tag
 //
-// and the meaning (unit, equipment type) comes from the hub's copy of the
+// and the meaning (unit, range, equipment type) comes from the hub's copy of the
 // catalog KV bucket (uns-meta), which it keeps in memory with a KV watch.
 // New equipment shows up in InfluxDB, and so in Grafana, without any change
 // here.
@@ -20,6 +20,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,10 @@ type reading struct {
 type meta struct {
 	EquipmentType string `json:"equipment_type"`
 	Unit          string `json:"unit"`
+	Range         *struct {
+		Low  float64 `json:"low"`
+		High float64 `json:"high"`
+	} `json:"eu_range"`
 }
 
 // catalog is the in-memory copy of the uns-meta bucket, by subject.
@@ -221,6 +226,10 @@ func handle(writeAPI api.WriteAPIBlocking, cat *catalog, msg jetstream.Msg) {
 	}
 	if m.Unit != "" {
 		tags["unit"] = m.Unit
+	}
+	if m.Range != nil && m.Range.High > m.Range.Low {
+		tags["eu_low"] = strconv.FormatFloat(m.Range.Low, 'f', -1, 64)
+		tags["eu_high"] = strconv.FormatFloat(m.Range.High, 'f', -1, 64)
 	}
 
 	point := influxdb2.NewPoint(measurement, tags, map[string]interface{}{"value": r.Value}, ts)

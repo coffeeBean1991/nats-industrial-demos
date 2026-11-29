@@ -54,7 +54,7 @@
             "type": "influxdb",
             "uid": "influxdb-ds"
           },
-          "query": "from(bucket: \"${bucket}\")\n  |> range(start: -24h)\n  |> filter(fn: (r) => r._measurement == \"uns\" and r._field == \"value\")\n  |> group(columns: [\"site\", \"area\", \"line\", \"equipment\", \"tag\"])\n  |> last()\n  |> group()\n  |> map(fn: (r) => ({\n      subject: r.enterprise + \".\" + r.site + \".\" + r.area + \".\" + r.line + \".\" + r.equipment + \".\" + r.tag,\n      equipment: r.equipment,\n      type: if exists r.equipment_type then r.equipment_type else \"\",\n      tag: r.tag,\n      value: r._value,\n      unit: if exists r.unit then r.unit else \"\",\n      updated: r._time\n    }))\n  |> sort(columns: [\"subject\"])"
+          "query": "import \"internal/debug\"\n\nfrom(bucket: \"${bucket}\")\n  |> range(start: -24h)\n  |> filter(fn: (r) => r._measurement == \"uns\" and r._field == \"value\")\n  |> group(columns: [\"site\", \"area\", \"line\", \"equipment\", \"tag\"])\n  |> last()\n  |> group()\n  |> map(fn: (r) => {\n      hasRange = if exists r.eu_low and exists r.eu_high then r.eu_low != \"\" and r.eu_high != \"\" else false\n      low = if hasRange then float(v: r.eu_low) else 0.0\n      high = if hasRange then float(v: r.eu_high) else 0.0\n      return {\n        subject: r.enterprise + \".\" + r.site + \".\" + r.area + \".\" + r.line + \".\" + r.equipment + \".\" + r.tag,\n        equipment: r.equipment,\n        type: if exists r.equipment_type then r.equipment_type else \"\",\n        tag: r.tag,\n        value: r._value,\n        unit: if exists r.unit then r.unit else \"\",\n        range: if hasRange then r.eu_low + \" to \" + r.eu_high else \"\",\n        pct_of_range: if hasRange then (r._value - low) / (high - low) * 100.0 else debug.null(type: \"float\"),\n        updated: r._time\n      }\n    })\n  |> sort(columns: [\"subject\"])"
         }
       ],
       "fieldConfig": {
@@ -64,7 +64,58 @@
             "align": "auto"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "% of range"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlYlRd"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "subject"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 380
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true,
@@ -73,7 +124,28 @@
           "show": false
         }
       },
-      "description": "Hierarchy from the NATS subject, unit and type from the uns-meta catalog. New equipment adds rows by itself."
+      "description": "Hierarchy from the NATS subject; unit and range from the uns-meta catalog, set once in the PLC. % of range is computed from that metadata. New equipment adds rows by itself.",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "subject": 0,
+              "equipment": 1,
+              "type": 2,
+              "tag": 3,
+              "value": 4,
+              "unit": 5,
+              "range": 6,
+              "pct_of_range": 7,
+              "updated": 8
+            },
+            "renameByName": {
+              "pct_of_range": "% of range"
+            }
+          }
+        }
+      ]
     },
     {
       "id": 2,
