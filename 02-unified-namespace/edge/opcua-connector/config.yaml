@@ -1,0 +1,36 @@
+# The connector finds every object of the types listed below and publishes
+# its tags to <enterprise>.<site>.<area>.<line>.<equipment>.<tag>
+# Example: mycompany.myplant.myarea.line1.tank01.level
+#
+# ${VAR} values are set in ../.env.
+
+opcua:
+  endpoint: ${OPCUA_ENDPOINT}
+  # Must match the CODESYS OPC UA server settings
+  security_policy: None        # None | Basic256Sha256
+  security_mode: None          # None | Sign | SignAndEncrypt
+  # cert_file / key_file: client certificate, only for secure modes
+  sampling_interval: 100ms     # CODESYS MinimumSamplingInterval is 100 ms
+  publishing_interval: 500ms
+  watchdog: 15s                # reconnect after this long without a heartbeat
+  rescan_interval: 15s         # time between searches for new or removed equipment
+  browse_root: "i=85"          # the Objects folder
+  browse_depth: 6
+
+# ISA-95 location of this edge. If you change the enterprise, also change
+# "mycompany.>" in ../nats/streams/edge.json and kv-uns-state.json.
+location:
+  enterprise: mycompany
+  site: myplant
+  area: myarea
+  line: line1
+
+# Object types from the OPC UA information model
+equipment_types:
+  - namespace: "urn:nats-industrial-demos:levelcontrol"
+    type: TankType
+
+nats:
+  url: ${NATS_URL}
+  catalog_bucket: uns-meta     # units, ranges and state names per tag
+  log_values: true             # log every published value

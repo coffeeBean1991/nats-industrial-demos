@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 10s
+
+# After an outage, buffered metrics can arrive out of order. Accept up to 1h.
+storage:
+  tsdb:
+    out_of_order_time_window: 1h
+
+# No scrape targets: Fluent Bit sends the NATS metrics by remote write.
+scrape_configs: []
